@@ -1,11 +1,11 @@
 /**
- * ha-comparison-card v0.5.0
+ * ha-comparison-card v0.6.0
  * Compares a date range of this year with the same range of previous years:
  * stacked bars from long-term statistics, previous years as offset ghost bars or side by side.
  * No dependencies. Details: README.md
  */
 
-const CARD_VERSION = '0.5.0';
+const CARD_VERSION = '0.6.0';
 const GROUPS = ['hour', 'day', 'month'];
 const LAYOUTS = ['behind', 'side_by_side'];
 const STAT_TYPES = ['change', 'mean', 'min', 'max'];
@@ -511,10 +511,11 @@ const WS_CACHE_MAX = 80;
 // Units Home Assistant refused as a conversion target ("unit class|unit"): they are only a label.
 const labelOnlyUnits = new Set();
 
-function cachedWS(hass, msg, ttl) {
+// An answer is reused for `ttl`, and for good once it was fetched at `finalAt` or later.
+function cachedWS(hass, msg, ttl, finalAt = Infinity) {
   const key = JSON.stringify(msg);
   const hit = wsCache.get(key);
-  if (hit && Date.now() - hit.at < ttl) return hit.promise;
+  if (hit && (Date.now() - hit.at < ttl || hit.at >= finalAt)) return hit.promise;
   const promise = hass.callWS(msg);
   wsCache.set(key, { at: Date.now(), promise });
   promise.catch(() => wsCache.delete(key));
@@ -689,7 +690,7 @@ const autoDecimals = v => {
 function barPath(x, w, y0, y1, roundTop, roundBottom) {
   const h = y1 - y0;
   if (h <= 0.4 || w <= 0) return '';
-  const r = Math.min(4, h / 2, w / 2);
+  const r = Math.min(4, h / 2, w * 0.3);
   const a = roundTop ? r : 0;
   const b = roundBottom ? r : 0;
   const f = n => Math.round(n * 100) / 100;
@@ -752,50 +753,83 @@ function niceStep(v) {
 
 const CARD_CSS = `
   :host { display: block; }
-  ha-card { position: relative; padding: 16px 16px 12px; box-sizing: border-box; height: 100%; overflow: hidden; }
-  .head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+  ha-card {
+    --soft: color-mix(in srgb, var(--primary-text-color) 7%, transparent);
+    --soft-hover: color-mix(in srgb, var(--primary-text-color) 13%, transparent);
+    position: relative; padding: 16px 16px 14px; box-sizing: border-box; height: 100%; overflow: hidden;
+  }
+  .head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+  .titles { min-width: 0; }
   .title { font-size: 16px; font-weight: 500; line-height: 1.3; color: var(--primary-text-color); }
-  .sub { font-size: 13px; color: var(--secondary-text-color); margin-top: 2px; }
+  .sub { font-size: 13px; line-height: 1.4; color: var(--secondary-text-color); margin-top: 2px; }
   .hl { text-align: right; flex-shrink: 0; }
-  .hl-label, .hl-delta { font-size: 12px; color: var(--secondary-text-color); }
-  .hl-value { font-size: 22px; font-weight: 500; line-height: 1.25; color: var(--primary-text-color); }
+  .hl-label, .hl-delta { font-size: 12px; line-height: 1.4; color: var(--secondary-text-color); }
+  .hl-value { font-size: 28px; font-weight: 500; line-height: 1.2; letter-spacing: -.02em; color: var(--primary-text-color); }
+  .hl-value .u { font-size: 15px; font-weight: 400; letter-spacing: 0; color: var(--secondary-text-color); }
+  .hl-delta { margin-top: 3px; }
+  .hl-delta:empty { display: none; }
+  .hl-delta .p {
+    display: inline-block; padding: 1px 7px; border-radius: 999px; font-weight: 500;
+    background: var(--soft); color: var(--primary-text-color);
+  }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .chips:empty { display: none; }
   .chip {
-    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; font: inherit; font-size: 12px;
-    border: 1px solid var(--divider-color); border-radius: 999px; background: none;
-    color: var(--secondary-text-color); cursor: pointer; -webkit-tap-highlight-color: transparent;
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px 4px 9px; font: inherit; font-size: 12px; line-height: 16px;
+    border: none; border-radius: 999px; background: none; box-shadow: inset 0 0 0 1px var(--divider-color);
+    color: var(--secondary-text-color); cursor: pointer; transition: background-color .15s ease;
+    -webkit-tap-highlight-color: transparent;
   }
-  .chip.on { color: var(--primary-text-color); border-color: var(--secondary-text-color); }
-  .chip.current { cursor: default; }
+  .chip.on { background: var(--soft); box-shadow: none; color: var(--primary-text-color); }
+  .chip.current { cursor: default; font-weight: 500; }
+  .chip:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  @media (hover: hover) { button.chip:hover { background: var(--soft-hover); } }
   .chip svg { display: block; }
   .chart { position: relative; margin-top: 6px; }
   .chart svg { display: block; width: 100%; overflow: visible; touch-action: pan-y; }
+  .chart text { font-size: 11px; font-variant-numeric: tabular-nums; }
+  @media (prefers-reduced-motion: no-preference) {
+    .bars.grow { animation: grow .45s cubic-bezier(.2, .7, .2, 1); }
+    @keyframes grow { from { transform: scaleY(0); } }
+  }
   .msg { font-size: 13px; color: var(--secondary-text-color); padding: 24px 0; text-align: center; }
   .msg:empty { display: none; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; margin-top: 8px; }
-  th, td { padding: 3px 0 3px 12px; text-align: right; white-space: nowrap; font-weight: 400; color: var(--primary-text-color); }
-  th { font-size: 12px; color: var(--secondary-text-color); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; margin-top: 10px; }
+  th, td { padding: 4px 0 4px 12px; text-align: right; white-space: nowrap; font-weight: 400; color: var(--primary-text-color); }
+  th { font-size: 12px; color: var(--secondary-text-color); border-bottom: 1px solid var(--divider-color); }
+  tr:nth-child(2) td { padding-top: 7px; }
   th:first-child, td:first-child { text-align: left; padding-left: 0; white-space: normal; }
-  tr.calc td { border-top: 1px solid var(--divider-color); padding-top: 6px; }
-  .d { font-size: 12px; color: var(--secondary-text-color); }
-  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; vertical-align: -1px; }
-  .rl { display: inline-flex; align-items: baseline; gap: 4px; }
-  .rl ha-icon { --mdc-icon-size: 16px; color: var(--secondary-text-color); display: flex; align-self: center; }
+  th:nth-child(2), td:nth-child(2) { font-weight: 500; }
+  tr:not(.calc) + tr.calc td { border-top: 1px solid var(--divider-color); padding-top: 7px; }
+  tr:not(.calc):has(+ tr.calc) td { padding-bottom: 7px; }
+  /* The changes share one width, so the values line up in every row. */
+  .d { display: inline-block; min-width: 3.3em; font-size: 12px; font-weight: 400; color: var(--secondary-text-color); }
+  .d.s { text-align: left; }
+  /* Too many years for the width of the card: the change moves below its value. */
+  .tight th, .tight td { vertical-align: top; }
+  .tight .d { display: block; min-width: 0; line-height: 1.3; }
+  .tight .d.s { display: inline; }
+  .tight .d:empty { display: none; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px; }
+  .rl { display: inline-flex; align-items: baseline; gap: 3px; }
+  .rl ha-icon { --mdc-icon-size: 16px; color: var(--secondary-text-color); display: flex; align-self: center; margin-left: -1px; }
   .err { color: var(--error-color, #db4437); cursor: help; }
-  .note { font-size: 12px; color: var(--secondary-text-color); margin-top: 4px; }
+  .note { font-size: 12px; line-height: 1.4; color: var(--secondary-text-color); margin-top: 6px; }
   .note:empty { display: none; }
   .tip {
     position: absolute; z-index: 2; pointer-events: none; white-space: nowrap;
-    padding: 8px 10px; font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums;
+    padding: 9px 12px; font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums;
     background: var(--card-background-color, var(--ha-card-background, #1c1c1c));
-    color: var(--primary-text-color); border: 1px solid var(--divider-color); border-radius: 8px;
+    color: var(--primary-text-color); border: 1px solid var(--divider-color); border-radius: 10px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, .18);
   }
   .tip[hidden] { display: none; }
   .tip .t { font-weight: 500; margin-bottom: 4px; }
-  .tip .g { display: grid; gap: 1px 12px; text-align: right; }
+  .tip .g { display: grid; gap: 2px 14px; text-align: right; }
   .tip .g .l { text-align: left; color: var(--secondary-text-color); }
   .tip .g .h { color: var(--secondary-text-color); }
+  .tip .g .c { font-weight: 500; color: var(--primary-text-color); }
+  .tip .k { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: 3px; }
 `;
 
 class HaComparisonCard extends HTMLElement {
@@ -857,7 +891,7 @@ class HaComparisonCard extends HTMLElement {
 
   getCardSize() {
     const rows = this._config ? this._config.series.length + this._config.rows.length + 1 : 0;
-    return Math.ceil(((this._config?.chart_height ?? 200) + 90 + (this._config?.show_table ? rows * 24 : 0)) / 50);
+    return Math.ceil(((this._config?.chart_height ?? 200) + 90 + (this._config?.show_table ? rows * 26 : 0)) / 50);
   }
 
   getGridOptions() {
@@ -871,6 +905,7 @@ class HaComparisonCard extends HTMLElement {
         if (w && w !== this._width) {
           this._width = w;
           if (this._data) this._renderChart();
+          this._fitTable();
         }
       });
       this._ro.observe(this._els.chart);
@@ -959,16 +994,19 @@ class HaComparisonCard extends HTMLElement {
 
       const fetchAll = target => Promise.all(cycles.map(cy => {
         const end = cy.k === 0 ? cy.until : cy.end;
+        const endMs = zone.midnight(addDays(end, 1));
         const msg = {
           type: 'recorder/statistics_during_period',
           start_time: new Date(zone.midnight(cy.start)).toISOString(),
-          end_time: new Date(zone.midnight(addDays(end, 1))).toISOString(),
+          end_time: new Date(endMs).toISOString(),
           statistic_ids: ids,
           period,
           types: [type],
           ...(unitClass && target ? { units: { [unitClass]: target } } : {}),
         };
-        return cachedWS(hass, msg, cy.k === 0 ? CURRENT_TTL : Infinity);
+        // A previous year is final only if it was over when it was fetched: on 1 January its request equals
+        // the one of the running year on 31 December.
+        return cachedWS(hass, msg, CURRENT_TTL, cy.k === 0 ? Infinity : endMs + REFRESH_AFTER_MIDNIGHT);
       }));
       // `unit` converts within the unit class where Home Assistant can (Wh, kWh, MWh ...). The recorder
       // refuses any other text as a target: it is then only a label and the values keep their own unit.
@@ -1104,13 +1142,15 @@ class HaComparisonCard extends HTMLElement {
     const cur = vis[0];
     const { v, unit, dec } = this._itemValue(item, cur);
     e.hlLabel.textContent = `${item.name} ${cur.label}`;
-    e.hlValue.textContent = typeof v === 'number' ? `${f.num(v, dec)} ${unit}`.trim() : (v ?? '\u2013');
+    if (typeof v === 'number') {
+      e.hlValue.innerHTML = `${escapeHtml(f.num(v, dec))}${unit ? ` <span class="u">${escapeHtml(unit)}</span>` : ''}`;
+    } else e.hlValue.textContent = v ?? '\u2013';
     const prev = vis[1];
     if (!prev) { e.hlDelta.textContent = ''; return; }
     const pv = this._itemValue(item, prev).v;
     if (!prev.complete) e.hlDelta.textContent = `vs ${prev.label}: incomplete`;
     else if (typeof v === 'number' && typeof pv === 'number' && pv !== 0) {
-      e.hlDelta.textContent = `${f.pct((v / pv - 1) * 100)} vs ${prev.label}`;
+      e.hlDelta.innerHTML = `<span class="p">${escapeHtml(f.pct((v / pv - 1) * 100))}</span> vs ${escapeHtml(prev.label)}`;
     } else e.hlDelta.textContent = '';
   }
 
@@ -1188,56 +1228,58 @@ class HaComparisonCard extends HTMLElement {
     const off = bw * 0.45;
     const r1 = v => Math.round(v * 10) / 10;
 
-    let g = `<rect class="hl-slot" x="0" y="${MT}" width="${r1(sw)}" height="${r1(ph)}" rx="4"
-      style="fill: var(--primary-text-color); fill-opacity: .06" visibility="hidden"></rect>`;
+    let g = `<rect class="hl-slot" x="0" y="${MT}" width="${r1(sw)}" height="${r1(ph)}" rx="6"
+      style="fill: var(--primary-text-color); fill-opacity: .07" visibility="hidden"></rect>`;
     ticks.forEach((t, i) => {
       const yy = r1(y(t));
       g += `<line x1="${r1(ML)}" x2="${r1(W - MR)}" y1="${yy}" y2="${yy}"
-        style="stroke: var(--divider-color); stroke-width: ${t === 0 ? 1 : 0.5}"></line>`;
+        style="${t === 0 ? 'stroke: var(--secondary-text-color); stroke-opacity: .45; stroke-width: 1' : 'stroke: var(--divider-color); stroke-width: 0.5'}"></line>`;
       // A tick right below the unit label would collide with it.
       if (d.unit && yy < MT + 10) return;
-      g += `<text x="${r1(ML - 6)}" y="${yy + 4}" text-anchor="end" font-size="11"
+      g += `<text x="${r1(ML - 6)}" y="${yy + 4}" text-anchor="end"
         style="fill: var(--secondary-text-color)">${escapeHtml(tickText[i])}</text>`;
     });
-    if (d.unit) g += `<text x="${r1(ML - 6)}" y="${MT - 4}" text-anchor="end" font-size="11" style="fill: var(--secondary-text-color)">${escapeHtml(d.unit)}</text>`;
+    if (d.unit) g += `<text x="${r1(ML - 6)}" y="${MT - 4}" text-anchor="end" style="fill: var(--secondary-text-color)">${escapeHtml(d.unit)}</text>`;
 
-    let bars = '';
-    slots.forEach((slot, i) => {
-      const cx = ML + sw * i + sw / 2;
-      if (side) {
-        // One fully visible bar per year, oldest first.
-        const g0 = cx - (bw * nY + SIDE_GAP * (nY - 1)) / 2;
-        [...vis].reverse().forEach((cy, j) => {
-          const vals = valuesAt(cy, slot.key);
-          if (vals.every(v => v == null)) return;
-          for (const p of stackPaths(vals, c.series, g0 + j * (bw + SIDE_GAP), bw, y, 0.75)) {
-            bars += `<path d="${p.d}" style="fill: ${escapeHtml(colors[p.i])}"></path>`;
-          }
-        });
-        return;
-      }
-      const x0 = cx - (bw + off * k) / 2;
-      // Previous years stand behind the current bar in the series colors, translucent,
-      // each year one step further back.
-      for (let r = k - 1; r >= 0; r--) {
-        const vals = valuesAt(ghosts[r], slot.key);
-        if (vals.every(v => v == null)) continue;
-        const op = ghostOpacity(c, ghosts[r].k);
-        for (const p of stackPaths(vals, c.series, x0 + off * (r + 1), bw, y)) {
-          bars += `<path d="${p.d}" style="fill: ${escapeHtml(colors[p.i])}; fill-opacity: ${op}"></path>`;
+    // One layer per year, the oldest first. Behind the current bar each previous year is cut out where a
+    // more recent one stands in front of it, so translucent years never mix into a third color.
+    const layers = [...vis].reverse().map((cy, j) => {
+      const back = nY - 1 - j;
+      const ghost = !side && back > 0;
+      const dx = side ? j * (bw + SIDE_GAP) - (bw * nY + SIDE_GAP * (nY - 1)) / 2 : off * back - (bw + off * k) / 2;
+      const fade = ghost ? `; fill-opacity: ${ghostOpacity(c, cy.k)}` : '';
+      let paths = '';
+      let shape = '';
+      slots.forEach((slot, i) => {
+        const vals = valuesAt(cy, slot.key);
+        if (vals.every(v => v == null)) return;
+        for (const p of stackPaths(vals, c.series, ML + sw * i + sw / 2 + dx, bw, y, ghost ? 0 : 0.75)) {
+          paths += `<path d="${p.d}" style="fill: ${escapeHtml(colors[p.i])}${fade}"></path>`;
+          if (ghost) shape += p.d;
         }
-      }
-      const cur = valuesAt(vis[0], slot.key);
-      for (const p of stackPaths(cur, c.series, x0, bw, y, 0.75)) {
-        bars += `<path d="${p.d}" style="fill: ${escapeHtml(colors[p.i])}"></path>`;
-      }
+      });
+      return { paths, shape };
     });
+    let bars = '';
+    layers.forEach(({ paths }, j) => {
+      const front = side ? '' : layers.slice(j + 1).map(l => l.shape).join('');
+      if (front) {
+        bars += `<mask id="front-${j}" maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}">`
+          + `<rect width="${W}" height="${H}" fill="#fff"></rect><path d="${front}" fill="#000"></path></mask>`;
+      }
+      bars += `<g${front ? ` mask="url(#front-${j})"` : ''}>${paths}</g>`;
+    });
+    // The bars rise from the zero line once, when the card shows its first data. A hidden page pauses
+    // animations and would keep them at height 0.
+    this._growUntil = this._growUntil ?? performance.now() + 450;
+    const grow = !document.hidden && performance.now() < this._growUntil;
+    bars = `<g class="bars${grow ? ' grow' : ''}" style="transform-origin: 0 ${r1(y(0))}px">${bars}</g>`;
 
     let axis = '';
     for (const l of labels) {
       const cx = r1(ML + sw * l.i + sw / 2);
-      if (l.text) axis += `<text x="${cx}" y="${H - MB + 14}" text-anchor="middle" font-size="11" style="fill: var(--secondary-text-color)">${escapeHtml(l.text)}</text>`;
-      if (l.sub) axis += `<text x="${cx}" y="${H - MB + 28}" text-anchor="middle" font-size="11" style="fill: var(--secondary-text-color); fill-opacity: .8">${escapeHtml(l.sub)}</text>`;
+      if (l.text) axis += `<text x="${cx}" y="${H - MB + 14}" text-anchor="middle" style="fill: var(--secondary-text-color)">${escapeHtml(l.text)}</text>`;
+      if (l.sub) axis += `<text x="${cx}" y="${H - MB + 28}" text-anchor="middle" style="fill: var(--secondary-text-color); fill-opacity: .8">${escapeHtml(l.sub)}</text>`;
     }
 
     let hits = '';
@@ -1317,14 +1359,16 @@ class HaComparisonCard extends HTMLElement {
 
     let h = `<div class="t">${escapeHtml(this._slotLabel(slot))}</div>`;
     h += `<div class="g" style="grid-template-columns: auto repeat(${c.series.length}, auto)"><span></span>`;
-    h += c.series.map(s => `<span class="h">${escapeHtml(s.name)}</span>`).join('');
+    const colors = this._colors();
+    h += c.series.map((s, si) => `<span class="h"><i class="k" style="background: ${escapeHtml(colors[si])}"></i>${escapeHtml(s.name)}</span>`).join('');
     for (const cy of vis) {
       const vals = c.series.map((s, si) => cy.buckets[si].get(slot.key));
       const mark = cy.partialSlots.has(slot.key) ? '*' : '';
-      h += `<span class="l">${escapeHtml(cy.label)}${mark}</span>`;
+      const now = cy.k === 0 ? ' c' : '';
+      h += `<span class="l${now}">${escapeHtml(cy.label)}${mark}</span>`;
       h += vals.every(v => v == null)
         ? `<span class="h" style="grid-column: span ${c.series.length}">no data</span>`
-        : vals.map(v => `<span>${v == null ? '\u2013' : escapeHtml(f.num(v, c.decimals))}</span>`).join('');
+        : vals.map(v => `<span class="${now.trim()}">${v == null ? '\u2013' : escapeHtml(f.num(v, c.decimals))}</span>`).join('');
     }
     h += '</div>';
     const tip = this._els.tip;
@@ -1354,18 +1398,19 @@ class HaComparisonCard extends HTMLElement {
     const vis = this._visible();
     const cur = vis[0];
     // Previous years show the change of the current value against them; * = incomplete data.
+    const space = cy => (cy !== cur || !cy.complete ? ' <span class="d"></span>' : '');
     const cell = (v, curV, cy, dec, suffix = '') => {
-      if (v == null) return '<td>\u2013</td>';
-      if (typeof v !== 'number') return `<td>${escapeHtml(v)}</td>`;
+      if (v == null) return `<td>\u2013${space(cy)}</td>`;
+      if (typeof v !== 'number') return `<td>${escapeHtml(v)}${space(cy)}</td>`;
       let out = escapeHtml(`${f.num(v, dec)}${suffix}`);
-      if (!cy.complete) out += '<span class="d">*</span>';
+      if (!cy.complete) out += '<span class="d s">*</span>';
       else if (cy !== cur && typeof curV === 'number' && v !== 0) {
         out += ` <span class="d">${escapeHtml(f.pct((curV / v - 1) * 100))}</span>`;
-      }
+      } else out += space(cy);
       return `<td>${out}</td>`;
     };
 
-    let h = `<tr><th>${escapeHtml(d.unit)}</th>${vis.map(cy => `<th>${escapeHtml(cy.label)}</th>`).join('')}</tr>`;
+    let h = `<tr><th>${escapeHtml(d.unit)}</th>${vis.map(cy => `<th>${escapeHtml(cy.label)}${space(cy)}</th>`).join('')}</tr>`;
     c.series.forEach((s, si) => {
       h += `<tr><td><span class="sw" style="background: ${escapeHtml(colors[si])}"></span>${escapeHtml(s.name)}</td>`;
       h += vis.map(cy => cell(cy.totals[si], cur.totals[si], cy, c.decimals)).join('');
@@ -1376,14 +1421,21 @@ class HaComparisonCard extends HTMLElement {
       h += `<tr class="calc"><td><span class="rl"><ha-icon icon="${escapeHtml(r.icon || ROW_ICON)}"></ha-icon>${escapeHtml(r.name)}</span></td>`;
       h += vis.map(cy => {
         const t = this._tpl.get(`${ri}|${cy.k}`);
-        if (t?.error) return `<td><span class="err" title="${escapeHtml(t.error)}">\u26a0</span></td>`;
+        if (t?.error) return `<td><span class="err" title="${escapeHtml(t.error)}">\u26a0</span>${space(cy)}</td>`;
         const suffix = r.unit != null && r.unit !== (d.unit || '') ? ` ${r.unit}` : '';
         return cell(t?.result, curR?.result, cy, r.decimals, suffix);
       }).join('');
       h += '</tr>';
     });
     e.table.innerHTML = h;
+    this._fitTable();
     this._renderNote();
+  }
+
+  _fitTable() {
+    const { table, chart } = this._els;
+    table.classList.remove('tight');
+    table.classList.toggle('tight', table.offsetWidth > chart.clientWidth);
   }
 
   _renderNote() {
