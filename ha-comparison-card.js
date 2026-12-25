@@ -1,11 +1,11 @@
 /**
- * ha-comparison-card v0.6.0
+ * ha-comparison-card v0.6.1
  * Compares a date range of this year with the same range of previous years:
  * stacked bars from long-term statistics, previous years as offset ghost bars or side by side.
  * No dependencies. Details: README.md
  */
 
-const CARD_VERSION = '0.6.0';
+const CARD_VERSION = '0.6.1';
 const GROUPS = ['hour', 'day', 'month'];
 const LAYOUTS = ['behind', 'side_by_side'];
 const STAT_TYPES = ['change', 'mean', 'min', 'max'];
@@ -744,6 +744,18 @@ function tipTop(y, height, plotTop, plotHeight, cardHeight) {
   return Math.round(Math.max(4, Math.min(top, cardHeight - height - 4)));
 }
 
+// Position of the tooltip inside the card: beside the pointer, right of it if there is room, otherwise left.
+// Where neither side has room it moves out of the plot, above it or else below, and leaves the bars visible.
+function tipPlace(x, y, w, h, plotTop, plotHeight, cardWidth, cardHeight) {
+  const beside = x + 14 + w <= cardWidth - 8 ? x + 14 : x - w - 14;
+  const top = tipTop(y, h, plotTop, plotHeight, cardHeight);
+  if (beside >= 8) return { left: Math.round(beside), top };
+  const left = Math.round(Math.max(8, Math.min(x - w / 2, cardWidth - w - 8)));
+  const above = Math.round(plotTop - h - 6);
+  const below = Math.round(plotTop + plotHeight + 20);
+  return { left, top: above >= 4 ? above : below + h <= cardHeight - 4 ? below : top };
+}
+
 function niceStep(v) {
   if (!(v > 0)) return 1;
   const p = Math.pow(10, Math.floor(Math.log10(v)));
@@ -818,18 +830,18 @@ const CARD_CSS = `
   .note:empty { display: none; }
   .tip {
     position: absolute; z-index: 2; pointer-events: none; white-space: nowrap;
-    padding: 9px 12px; font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums;
+    padding: 8px 10px; font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums;
     background: var(--card-background-color, var(--ha-card-background, #1c1c1c));
     color: var(--primary-text-color); border: 1px solid var(--divider-color); border-radius: 10px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, .18);
   }
   .tip[hidden] { display: none; }
   .tip .t { font-weight: 500; margin-bottom: 4px; }
-  .tip .g { display: grid; gap: 2px 14px; text-align: right; }
+  .tip .g { display: grid; gap: 2px 10px; text-align: right; }
   .tip .g .l { text-align: left; color: var(--secondary-text-color); }
   .tip .g .h { color: var(--secondary-text-color); }
   .tip .g .c { font-weight: 500; color: var(--primary-text-color); }
-  .tip .k { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: 3px; }
+  .tip .k { display: inline-block; width: 8px; height: 3px; border-radius: 2px; margin-right: 4px; vertical-align: 3px; }
 `;
 
 class HaComparisonCard extends HTMLElement {
@@ -1376,11 +1388,10 @@ class HaComparisonCard extends HTMLElement {
     tip.hidden = false;
     const card = this._els.card.getBoundingClientRect();
     const plotTop = this._els.svg.getBoundingClientRect().top - card.top + MT;
-    const w = tip.offsetWidth;
-    let left = ev.clientX - card.left + 14;
-    if (left + w > card.width - 8) left = ev.clientX - card.left - w - 14;
-    tip.style.left = `${Math.max(8, left)}px`;
-    tip.style.top = `${tipTop(ev.clientY - card.top, tip.offsetHeight, plotTop, ph, card.height)}px`;
+    const pos = tipPlace(ev.clientX - card.left, ev.clientY - card.top, tip.offsetWidth, tip.offsetHeight,
+      plotTop, ph, card.width, card.height);
+    tip.style.left = `${pos.left}px`;
+    tip.style.top = `${pos.top}px`;
   }
 
   _hideTip() {
